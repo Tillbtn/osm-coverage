@@ -1005,10 +1005,13 @@ def main():
             # GeoJSON Export
             matches_corrected = pd.DataFrame()
             if 'correction_type' in district_alkis.columns:
-                # Corrected matches OR explicitly ignored (exclude wrong_street, which are essentially 'missing')
+                # Corrected matches OR explicitly ignored (exclude wrong_street, which are essentially 'missing').
+                # An ignored address that is found in OSM after all (e.g. assigned to a new
+                # building) is a plain match and is not exported, like any other match.
+                is_ignored = district_alkis['correction_type'] == 'ignored'
                 matches_corrected = district_alkis[
-                    (district_alkis['found_in_osm'] & district_alkis['correction_type'].notna()) |
-                    (district_alkis['correction_type'] == 'ignored')
+                    (district_alkis['found_in_osm'] & district_alkis['correction_type'].notna() & ~is_ignored) |
+                    (is_ignored & ~district_alkis['found_in_osm'])
                 ].copy()
                 
                 missing_export = district_missing.copy()
