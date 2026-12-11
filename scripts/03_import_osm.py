@@ -24,43 +24,43 @@ DATA_DIR = "data"
 
 STATES = {
     "nds": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/niedersachsen-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/niedersachsen/niedersachsen-latest.osm.pbf",
         "pbf_file": "niedersachsen-latest.osm.pbf"
     },
     "nrw": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/nordrhein-westfalen-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/nordrhein-westfalen/nordrhein-westfalen-latest.osm.pbf",
         "pbf_file": "nordrhein-westfalen-latest.osm.pbf"
     },
     "rlp": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/rheinland-pfalz-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/rheinland-pfalz/rheinland-pfalz-latest.osm.pbf",
         "pbf_file": "rheinland-pfalz-latest.osm.pbf"
     },
     "bb": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/brandenburg-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/brandenburg/brandenburg-latest.osm.pbf",
         "pbf_file": "brandenburg-latest.osm.pbf"
     },
     "hh": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/hamburg-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/hamburg/hamburg-latest.osm.pbf",
         "pbf_file": "hamburg-latest.osm.pbf"
     },
     "he": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/hessen-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/hessen/hessen-latest.osm.pbf",
         "pbf_file": "hessen-latest.osm.pbf"
     },
     "st": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/sachsen-anhalt-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/sachsen-anhalt/sachsen-anhalt-latest.osm.pbf",
         "pbf_file": "sachsen-anhalt-latest.osm.pbf"
     },
     "sn": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/sachsen-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/sachsen/sachsen-latest.osm.pbf",
         "pbf_file": "sachsen-latest.osm.pbf"
     },
     "be": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/berlin/berlin-latest.osm.pbf",
         "pbf_file": "berlin-latest.osm.pbf"
     },
     "mv": {
-        "pbf_url": "https://download.geofabrik.de/europe/germany/mecklenburg-vorpommern-latest.osm.pbf",
+        "pbf_url": "https://download.geofabrik.de/europe/germany/mecklenburg-vorpommern/mecklenburg-vorpommern-latest.osm.pbf",
         "pbf_file": "mecklenburg-vorpommern-latest.osm.pbf"
     }
 }
@@ -186,6 +186,35 @@ def _fetch_remote_md5(session, url):
         return None
 
 
+def _newest_extract_url(session, latest_url):
+    """URL of the dated extract named by the region's state.txt, else latest_url.
+
+    '<region>-latest[-internal].osm.pbf' is a redirect to a dated file
+    '<region>-YYMMDD[-internal].osm.pbf', and that redirect can point at an
+    older extract than the one already published. The dated name is therefore
+    built from the timestamp in '<region>/updates/state.txt', the value the
+    update gate compares. latest_url is returned when the state file has no
+    timestamp (e.g. a login page) or the dated file is not available.
+    """
+    state_url = latest_url.rsplit("/", 1)[0] + "/updates/state.txt"
+    try:
+        r = session.get(state_url, timeout=30)
+        r.raise_for_status()
+        stamp = geofabrik_auth.parse_state_timestamp(r.text)
+        if stamp is None:
+            return latest_url
+        dated_url = re.sub(r"-latest((?:-internal)?\.osm\.pbf)$",
+                           rf"-{stamp:%y%m%d}\1", latest_url)
+        if dated_url == latest_url:
+            return latest_url
+        head = session.head(dated_url, timeout=30)
+        if head.status_code == 200 and not _looks_like_html(head):
+            return dated_url
+    except Exception:
+        pass
+    return latest_url
+
+
 def _file_md5(path):
     h = hashlib.md5()
     with open(path, "rb") as f:
@@ -250,6 +279,11 @@ def _download_from(session, url, local_path, source):
                 return REJECTED, "HTML instead of a PBF: login cookie not accepted"
             return FAILED, "HTML instead of a PBF"
 
+        # The download and the .md5 come from the file the HEAD request was
+        # redirected to, so both belong to the same extract even if a
+        # '-latest' redirect changes in between.
+        url = head_response.url
+
         last_modified = head_response.headers.get("Last-Modified")
         if last_modified and os.path.exists(local_path):
             remote_time = parsedate_to_datetime(last_modified)
@@ -257,7 +291,7 @@ def _download_from(session, url, local_path, source):
 
             # Local copy is at least as new.
             if remote_time <= local_time:
-                return UNCHANGED, (f"up-to-date ({source} server, "
+                return UNCHANGED, (f"up-to-date ({source} server, {url.rsplit('/', 1)[-1]}, "
                                    f"remote {remote_time:%Y-%m-%d %H:%M %Z})")
 
     started = time.monotonic()
@@ -300,7 +334,8 @@ def _download_from(session, url, local_path, source):
 
         os.replace(part_path, local_path)
         return DOWNLOADED, (f"downloaded {_human_size(received)} from the {source} server "
-                            f"in {time.monotonic() - started:.0f} s, {checked}")
+                            f"({url.rsplit('/', 1)[-1]}) in {time.monotonic() - started:.0f} s, "
+                            f"{checked}")
     except Exception as e:
         _remove_quietly(part_path)
         _report_if_disk_full(e, os.path.basename(local_path))
@@ -324,8 +359,8 @@ def download_pbf(public_url, local_path, label):
         if not cookie:
             break
         with geofabrik_auth.internal_session(cookie) as session:
-            status, detail = _download_from(
-                session, geofabrik_auth.internal_url(public_url), local_path, "internal")
+            url = _newest_extract_url(session, geofabrik_auth.internal_url(public_url))
+            status, detail = _download_from(session, url, local_path, "internal")
         if status not in (FAILED, REJECTED):
             return status, detail
         cookie = (geofabrik_auth.refresh_download_cookie()
@@ -337,7 +372,8 @@ def download_pbf(public_url, local_path, label):
 
     with requests.Session() as session:
         session.headers.update(geofabrik_auth.HEADERS)
-        status, detail = _download_from(session, public_url, local_path, "public")
+        url = _newest_extract_url(session, public_url)
+        status, detail = _download_from(session, url, local_path, "public")
     if status == FAILED:
         return status, f"download failed ({detail})"
     return status, detail

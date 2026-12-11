@@ -8,12 +8,10 @@ cookie is available (it publishes earlier), otherwise the public one.
 """
 
 import requests
-import re
 import json
 import os
 import sys
 import zoneinfo
-from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import geofabrik_auth
@@ -63,10 +61,6 @@ STATES = {
     }
 }
 
-# Replication state files escape the colons: "timestamp=2026-11-21T21\:20\:51Z"
-STATE_TIMESTAMP = re.compile(r"^timestamp=(\d{4}-\d{2}-\d{2}T[\d:\\]+Z)\s*$", re.MULTILINE)
-
-
 def read_state_date(session, url):
     """Fetches a replication state.txt and returns its timestamp in local time.
 
@@ -75,12 +69,9 @@ def read_state_date(session, url):
     response = session.get(url, timeout=10)
     response.raise_for_status()
 
-    match = STATE_TIMESTAMP.search(response.text)
-    if not match:
+    dt = geofabrik_auth.parse_state_timestamp(response.text)
+    if dt is None:
         return None
-
-    stamp = match.group(1).replace("\\", "")
-    dt = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=zoneinfo.ZoneInfo("UTC"))
     return dt.astimezone(zoneinfo.ZoneInfo("Europe/Berlin")).strftime("%Y-%m-%dT%H:%M:%S")
 
 

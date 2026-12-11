@@ -50,7 +50,10 @@ TIMEOUT = 30
 COOKIE_MIN_REMAINING = 3600
 
 # Small PBF for a --test request.
-TEST_PBF = f"{INTERNAL_BASE}/europe/germany/hamburg-latest-internal.osm.pbf"
+TEST_PBF = f"{INTERNAL_BASE}/europe/germany/hamburg/hamburg-latest-internal.osm.pbf"
+
+# Replication state files escape the colons: "timestamp=2026-11-21T21\:20\:51Z"
+STATE_TIMESTAMP = re.compile(r"^timestamp=(\d{4}-\d{2}-\d{2}T[\d:\\]+Z)\s*$", re.MULTILINE)
 
 
 class GeofabrikAuthError(RuntimeError):
@@ -58,10 +61,24 @@ class GeofabrikAuthError(RuntimeError):
 
 
 def internal_url(public_url):
-    """Internal-server counterpart of a public Geofabrik URL (page or PBF)."""
+    """Internal-server counterpart of a public Geofabrik URL (PBF or state.txt).
+
+    Both servers use the same per-region paths; only the internal PBFs carry
+    an '-internal' suffix.
+    """
     return (public_url
             .replace(PUBLIC_BASE, INTERNAL_BASE)
             .replace("-latest.osm.pbf", "-latest-internal.osm.pbf"))
+
+
+def parse_state_timestamp(text):
+    """UTC datetime from the body of a replication state.txt, or None."""
+    match = STATE_TIMESTAMP.search(text)
+    if not match:
+        return None
+    stamp = match.group(1).replace("\\", "")
+    return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=datetime.timezone.utc)
 
 
 def apply_cookie(session, cookie):
