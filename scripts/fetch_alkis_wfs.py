@@ -72,6 +72,8 @@ _sspec.loader.exec_module(_alkis_sources)
 #   count_param    : page-size parameter name ("maxFeatures" for 1.x, "count" for 2.0)
 #   srs            : srsName to request; coords come back in this CRS (default 25832)
 #   page_size      : features per request
+#   sort_by        : property to page by (sent as SORTBY="<field> ASC"); needed
+#                    where the server's unsorted paging is not stable (optional)
 #   state_dir      : subfolder under data/ holding the state's alkis.parquet
 #   state_label    : value written to the 'state' column (must match existing rows)
 #   mode           : "district" or "state"
@@ -138,6 +140,9 @@ def _fetch_page(source, params, session, timeout):
 def fetch_wfs_features(source, session=None, timeout=300):
     """
     Page through a WFS endpoint and return a flat list of GeoJSON feature dicts.
+
+    Raises RuntimeError when a feature id comes back twice: the pages then
+    overlapped, so others are missing as well.
     """
     session = session or requests.Session()
     version = source.get("version", "1.1.0")
@@ -158,6 +163,8 @@ def fetch_wfs_features(source, session=None, timeout=300):
             "startIndex": start,
             count_param: page_size,
         }
+        if source.get("sort_by"):
+            params["SORTBY"] = f"{source['sort_by']} ASC"
         data = _fetch_page(source, params, session, timeout)
 
         page = data.get("features", [])
@@ -170,6 +177,12 @@ def fetch_wfs_features(source, session=None, timeout=300):
         if len(page) < page_size:
             break
         start += page_size
+
+    ids = [f.get("id") for f in features if f.get("id") is not None]
+    duplicates = len(ids) - len(set(ids))
+    if duplicates:
+        raise RuntimeError(f"{duplicates} of {len(features)} features came back "
+                           f"twice; the WFS paging is not stable")
 
     return features
 
@@ -307,10 +320,16 @@ def write_alkis_meta(source, districts, alkis_date, dry_run=False):
     print(f"[{source['key']}] wrote {meta_path}")
 
 
-def update_district(new_gdf, source, dry_run=False):
+# Catch incomplete updates where more than 10% of addresses are missing
+MIN_KEEP_RATIO = 0.9
+
+
+def update_district(new_gdf, source, dry_run=False, allow_shrink=False):
     """
     Replace one district's rows inside an existing state parquet, leaving every
-    other district untouched. Aborts if the target district is not present.
+    other district untouched. Aborts if the target district is not present, or
+    if the fetch has fewer than MIN_KEEP_RATIO of the existing rows and
+    allow_shrink is not set.
     """
     state_dir = os.path.join(DATA_DIR, source["state_dir"])
     parquet_path = os.path.join(state_dir, "alkis.parquet")
@@ -353,6 +372,12 @@ def update_district(new_gdf, source, dry_run=False):
           f"{matched} old rows -> {len(new_gdf)} new rows (diff: {district_diff:+d})")
     print(f"[{source['key']}] state '{source['state_label']}' total: "
           f"{len(existing)} -> {len(combined)} (diff: {state_diff:+d})")
+
+    if len(new_gdf) < MIN_KEEP_RATIO * matched and not allow_shrink:
+        print(f"[{source['key']}] ERROR: fetch has only {len(new_gdf)} of {matched} "
+              f"existing rows for '{district}'; keeping the old rows "
+              f"(use --allow-shrink if the drop is real).")
+        return False
 
     if dry_run:
         print(f"[{source['key']}] dry-run: not writing {parquet_path}")
@@ -436,7 +461,7 @@ def probe_alkis_date(source, session=None, timeout=60):
         return None
 
 
-def run_source(source, dry_run=False, force=False):
+def run_source(source, dry_run=False, force=False, allow_shrink=False):
     if not force and source.get("date_field"):
         stored = read_stored_alkis_date(source)
         probe = probe_alkis_date(source)
@@ -460,7 +485,7 @@ def run_source(source, dry_run=False, force=False):
 
     mode = source.get("mode", "district")
     if mode == "district":
-        ok = update_district(gdf, source, dry_run=dry_run)
+        ok = update_district(gdf, source, dry_run=dry_run, allow_shrink=allow_shrink)
     elif mode == "state":
         ok = write_state(gdf, source, dry_run=dry_run)
     else:
@@ -485,6 +510,9 @@ def main():
     parser.add_argument("--force", action="store_true",
                         help="Fetch even if the feed's date is not newer than "
                              "the date stored in alkis_meta.json")
+    parser.add_argument("--allow-shrink", action="store_true",
+                        help="Replace a district even if the fetch has far fewer "
+                             "rows than it (see MIN_KEEP_RATIO)")
     args = parser.parse_args()
 
     if args.list:
@@ -508,7 +536,8 @@ def main():
         for source in sources:
             error = None
             try:
-                if not run_source(source, dry_run=args.dry_run, force=args.force):
+                if not run_source(source, dry_run=args.dry_run, force=args.force,
+                                  allow_shrink=args.allow_shrink):
                     error = "fetch or write failed, see update.log"
             except Exception as e:
                 error = str(e)

@@ -99,11 +99,12 @@ _AACHEN_WFS = {
     "probe": "wfs_field",       # 1-feature GetFeature reading date_field
     # --- fetch_alkis_wfs.py fields ---
     "base_url": "https://geodienste.staedteregion-aachen.de/?MAP=gebaeudereferenzen.qgs",
-    "typename": "Gebaeudereferenzen_StaedteregionAachen",
+    "typename": "Gebaeudereferenzen_StaedteRegionAachen",
     "version": "1.1.0",
     "count_param": "maxFeatures",
     "srs": "EPSG:25832",
     "page_size": 25000,         # smaller pages fail less often (see _fetch_page)
+    "sort_by": "id",
     "state_dir": "nrw",
     "state_label": "NRW",
     "mode": "district",         # fetch_alkis_wfs behaviour: replace one district
