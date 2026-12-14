@@ -71,6 +71,8 @@ _sspec.loader.exec_module(_alkis_sources)
 #   version        : WFS version (default "1.1.0")
 #   count_param    : page-size parameter name ("maxFeatures" for 1.x, "count" for 2.0)
 #   srs            : srsName to request; coords come back in this CRS (default 25832)
+#   output_format  : GeoJSON outputFormat the server accepts
+#                    (default "application/vnd.geo+json")
 #   page_size      : features per request
 #   sort_by        : property to page by (sent as SORTBY="<field> ASC"); needed
 #                    where the server's unsorted paging is not stable (optional)
@@ -149,6 +151,7 @@ def fetch_wfs_features(source, session=None, timeout=300):
     count_param = source.get("count_param", "maxFeatures")
     page_size = source.get("page_size", 50000)
     srs = source.get("srs", TARGET_CRS)
+    output_format = source.get("output_format", "application/vnd.geo+json")
 
     features = []
     start = 0
@@ -159,7 +162,7 @@ def fetch_wfs_features(source, session=None, timeout=300):
             "request": "GetFeature",
             "typeName": source["typename"],
             "srsName": srs,
-            "outputFormat": "application/vnd.geo+json",
+            "outputFormat": output_format,
             "startIndex": start,
             count_param: page_size,
         }

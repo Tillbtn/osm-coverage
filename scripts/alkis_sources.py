@@ -105,6 +105,9 @@ _AACHEN_WFS = {
     "srs": "EPSG:25832",
     "page_size": 25000,         # smaller pages fail less often (see _fetch_page)
     "sort_by": "id",
+    # The proxy in front of the QGIS server rejects application/vnd.geo+json
+    # (HTTP 400), although GetCapabilities still lists it.
+    "output_format": "application/json",
     "state_dir": "nrw",
     "state_label": "NRW",
     "mode": "district",         # fetch_alkis_wfs behaviour: replace one district
@@ -497,7 +500,7 @@ def probe_wfs_date(sub, session=None, timeout=60):
         "request": "GetFeature",
         "typeName": sub["typename"],
         "srsName": sub.get("srs", "EPSG:25832"),
-        "outputFormat": "application/vnd.geo+json",
+        "outputFormat": sub.get("output_format", "application/vnd.geo+json"),
         "startIndex": 0,
         sub.get("count_param", "maxFeatures"): 1,
     }
